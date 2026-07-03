@@ -14,7 +14,11 @@ import {
   CheckCircle2,
   Building2,
   ChevronRight,
-  Info
+  Info,
+  Check,
+  Bike,
+  Zap,
+  Ticket
 } from "lucide-react";
 
 interface Toast {
@@ -31,10 +35,58 @@ interface BillingResults {
   fullDayCharges: number;
   remainingCharges: number;
   totalFee: number;
+  hourlyRate: number;
+  dailyCap: number;
+  lostPenalty: number;
 }
+
+interface VehicleConfig {
+  name: string;
+  hourlyRate: number;
+  dailyCap: number;
+  lostPenalty: number;
+  icon: React.ComponentType<any>;
+  badgeColor: string;
+}
+
+const VEHICLE_CONFIGS: Record<string, VehicleConfig> = {
+  "two-wheeler": {
+    name: "Two-Wheeler",
+    hourlyRate: 20.0,
+    dailyCap: 200.0,
+    lostPenalty: 500.0,
+    icon: Bike,
+    badgeColor: "bg-blue-500/10 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300 border-blue-500/20"
+  },
+  "sedan": {
+    name: "Sedan / Hatchback",
+    hourlyRate: 50.0,
+    dailyCap: 500.0,
+    lostPenalty: 1000.0,
+    icon: Car,
+    badgeColor: "bg-indigo-500/10 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300 border-indigo-500/20"
+  },
+  "suv": {
+    name: "SUV / Commercial",
+    hourlyRate: 80.0,
+    dailyCap: 800.0,
+    lostPenalty: 1500.0,
+    icon: Car, // Will display standard car or we can scale it
+    badgeColor: "bg-amber-500/10 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300 border-amber-500/20"
+  },
+  "ev": {
+    name: "Electric Vehicle (EV)",
+    hourlyRate: 40.0,
+    dailyCap: 400.0,
+    lostPenalty: 800.0,
+    icon: Zap,
+    badgeColor: "bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300 border-emerald-500/20"
+  }
+};
 
 function App() {
   const [darkMode, setDarkMode] = useState(false);
+  const [vehicleType, setVehicleType] = useState<"two-wheeler" | "sedan" | "suv" | "ev">("sedan");
   const [isLostTicket, setIsLostTicket] = useState(false);
   const [entryDate, setEntryDate] = useState("2026-07-03");
   const [entryTime, setEntryTime] = useState("09:30");
@@ -73,8 +125,94 @@ function App() {
     }, 4000);
   };
 
-  const handleCalculate = (e: React.FormEvent) => {
-    e.preventDefault();
+  const computeBill = (
+    isLost: boolean,
+    vehicle: "two-wheeler" | "sedan" | "suv" | "ev",
+    eDate: string,
+    eTime: string,
+    xDate: string,
+    xTime: string
+  ): BillingResults | null => {
+    const config = VEHICLE_CONFIGS[vehicle];
+    if (isLost) {
+      return {
+        totalDurationStr: "N/A (Ticket Lost)",
+        totalMinutes: 0,
+        billableMinutes: 0,
+        billableHours: 0,
+        fullDayCharges: 0,
+        remainingCharges: 0,
+        totalFee: config.lostPenalty,
+        hourlyRate: config.hourlyRate,
+        dailyCap: config.dailyCap,
+        lostPenalty: config.lostPenalty
+      };
+    }
+
+    const entryStr = `${eDate}T${eTime}`;
+    const exitStr = `${xDate}T${xTime}`;
+    const entryVal = new Date(entryStr);
+    const exitVal = new Date(exitStr);
+
+    if (isNaN(entryVal.getTime()) || isNaN(exitVal.getTime()) || exitVal <= entryVal) {
+      return null;
+    }
+
+    const diffMs = exitVal.getTime() - entryVal.getTime();
+    const totalMinutes = Math.floor(diffMs / 60000);
+
+    // Format duration nicely
+    const days = Math.floor(totalMinutes / 1440);
+    const hours = Math.floor((totalMinutes % 1440) / 60);
+    const mins = totalMinutes % 60;
+    let durationParts = [];
+    if (days > 0) durationParts.push(`${days} day${days > 1 ? "s" : ""}`);
+    if (hours > 0) durationParts.push(`${hours} hour${hours > 1 ? "s" : ""}`);
+    if (mins > 0 || durationParts.length === 0) durationParts.push(`${mins} minute${mins > 1 ? "s" : ""}`);
+    const totalDurationStr = durationParts.join(", ");
+
+    if (totalMinutes <= 15) {
+      return {
+        totalDurationStr,
+        totalMinutes,
+        billableMinutes: 0,
+        billableHours: 0,
+        fullDayCharges: 0,
+        remainingCharges: 0,
+        totalFee: 0.0,
+        hourlyRate: config.hourlyRate,
+        dailyCap: config.dailyCap,
+        lostPenalty: config.lostPenalty
+      };
+    }
+
+    const billableMinutes = totalMinutes - 15;
+    const fullDays = Math.floor(billableMinutes / 1440);
+    const remainingMinutes = billableMinutes % 1440;
+    const billableHours = Math.ceil(remainingMinutes / 60.0);
+
+    let remainingFee = billableHours * config.hourlyRate;
+    if (remainingFee > config.dailyCap) {
+      remainingFee = config.dailyCap;
+    }
+    const totalFee = (fullDays * config.dailyCap) + remainingFee;
+
+    return {
+      totalDurationStr,
+      totalMinutes,
+      billableMinutes,
+      billableHours,
+      fullDayCharges: fullDays * config.dailyCap,
+      remainingCharges: remainingFee,
+      totalFee,
+      hourlyRate: config.hourlyRate,
+      dailyCap: config.dailyCap,
+      lostPenalty: config.lostPenalty
+    };
+  };
+
+  const handleCalculate = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
 
     // Reset errors
     setEntryError("");
@@ -83,7 +221,7 @@ function App() {
 
     let hasError = false;
 
-    // 1. Validation
+    // Validation
     if (!isLostTicket) {
       if (!entryDate || !entryTime) {
         setEntryError("Entry date and time are required.");
@@ -121,7 +259,6 @@ function App() {
       return;
     }
 
-    // Trigger loading spinner simulation
     setLoading(true);
     setCalculated(false);
 
@@ -129,76 +266,58 @@ function App() {
       setLoading(false);
       setCalculated(true);
 
-      if (isLostTicket) {
-        setResults({
-          totalDurationStr: "N/A (Ticket Lost)",
-          totalMinutes: 0,
-          billableMinutes: 0,
-          billableHours: 0,
-          fullDayCharges: 0,
-          remainingCharges: 0,
-          totalFee: 1000.0
-        });
-        showToast("Lost ticket penalty applied successfully.", "success");
-      } else {
-        const entryStr = `${entryDate}T${entryTime}`;
-        const exitStr = `${exitDate}T${exitTime}`;
-        const entryVal = new Date(entryStr);
-        const exitVal = new Date(exitStr);
-
-        const diffMs = exitVal.getTime() - entryVal.getTime();
-        const totalMinutes = Math.floor(diffMs / 60000);
-
-        // Format duration nicely
-        const days = Math.floor(totalMinutes / 1440);
-        const hours = Math.floor((totalMinutes % 1440) / 60);
-        const mins = totalMinutes % 60;
-        let durationParts = [];
-        if (days > 0) durationParts.push(`${days} day${days > 1 ? "s" : ""}`);
-        if (hours > 0) durationParts.push(`${hours} hour${hours > 1 ? "s" : ""}`);
-        if (mins > 0 || durationParts.length === 0) durationParts.push(`${mins} minute${mins > 1 ? "s" : ""}`);
-        const totalDurationStr = durationParts.join(", ");
-
-        if (totalMinutes <= 15) {
-          setResults({
-            totalDurationStr,
-            totalMinutes,
-            billableMinutes: 0,
-            billableHours: 0,
-            fullDayCharges: 0,
-            remainingCharges: 0,
-            totalFee: 0.0
-          });
-          showToast("Duration is within grace period. Free parking applied.", "success");
+      const bill = computeBill(isLostTicket, vehicleType, entryDate, entryTime, exitDate, exitTime);
+      if (bill) {
+        setResults(bill);
+        if (isLostTicket) {
+          showToast(`Lost ticket penalty applied for ${VEHICLE_CONFIGS[vehicleType].name}.`, "success");
+        } else if (bill.totalMinutes <= 15) {
+          showToast("Duration within grace period. Free parking applied.", "success");
         } else {
-          const billableMinutes = totalMinutes - 15;
-          const fullDays = Math.floor(billableMinutes / 1440);
-          const remainingMinutes = billableMinutes % 1440;
-          const billableHours = Math.ceil(remainingMinutes / 60.0);
-
-          let remainingFee = billableHours * 50.0;
-          if (remainingFee > 500.0) {
-            remainingFee = 500.0;
-          }
-          const totalFee = (fullDays * 500.0) + remainingFee;
-
-          setResults({
-            totalDurationStr,
-            totalMinutes,
-            billableMinutes,
-            billableHours,
-            fullDayCharges: fullDays * 500.0,
-            remainingCharges: remainingFee,
-            totalFee
-          });
           showToast("Parking fee calculated successfully.", "success");
         }
+      } else {
+        showToast("Error computing receipt details.", "error");
       }
-    }, 850);
+    }, 650);
+  };
+
+  const handlePresetSelect = (preset: {
+    vehicle: "two-wheeler" | "sedan" | "suv" | "ev";
+    lost: boolean;
+    entryDate: string;
+    entryTime: string;
+    exitDate: string;
+    exitTime: string;
+    label: string;
+  }) => {
+    setVehicleType(preset.vehicle);
+    setIsLostTicket(preset.lost);
+    setEntryDate(preset.entryDate);
+    setEntryTime(preset.entryTime);
+    setExitDate(preset.exitDate);
+    setExitTime(preset.exitTime);
+
+    // Reset errors
+    setEntryError("");
+    setExitError("");
+    setDateRangeError("");
+
+    setLoading(true);
+    setCalculated(false);
+
+    setTimeout(() => {
+      setLoading(false);
+      setCalculated(true);
+      const bill = computeBill(preset.lost, preset.vehicle, preset.entryDate, preset.entryTime, preset.exitDate, preset.exitTime);
+      setResults(bill);
+      showToast(`Applied preset: ${preset.label}`, "info");
+    }, 600);
   };
 
   const handleReset = () => {
     setIsLostTicket(false);
+    setVehicleType("sedan");
     setEntryDate("2026-07-03");
     setEntryTime("09:30");
     setExitDate("2026-07-03");
@@ -211,21 +330,89 @@ function App() {
     showToast("Application fields have been reset.", "info");
   };
 
+  // Preset Configurations
+  const PRESETS = [
+    {
+      label: "Quick Visit (10 mins)",
+      vehicle: "ev" as const,
+      lost: false,
+      entryDate: "2026-07-03",
+      entryTime: "12:00",
+      exitDate: "2026-07-03",
+      exitTime: "12:10"
+    },
+    {
+      label: "Shopping (3.5 hours)",
+      vehicle: "sedan" as const,
+      lost: false,
+      entryDate: "2026-07-03",
+      entryTime: "14:00",
+      exitDate: "2026-07-03",
+      exitTime: "17:30"
+    },
+    {
+      label: "Full Work Day (9.5 hours)",
+      vehicle: "two-wheeler" as const,
+      lost: false,
+      entryDate: "2026-07-03",
+      entryTime: "08:30",
+      exitDate: "2026-07-03",
+      exitTime: "18:00"
+    },
+    {
+      label: "Overnight (Capped)",
+      vehicle: "suv" as const,
+      lost: false,
+      entryDate: "2026-07-03",
+      entryTime: "19:00",
+      exitDate: "2026-07-04",
+      exitTime: "09:00"
+    },
+    {
+      label: "Multi-Day Business Trip",
+      vehicle: "sedan" as const,
+      lost: false,
+      entryDate: "2026-07-03",
+      entryTime: "09:00",
+      exitDate: "2026-07-05",
+      exitTime: "16:45"
+    },
+    {
+      label: "Lost Slip Penalty",
+      vehicle: "sedan" as const,
+      lost: true,
+      entryDate: "2026-07-03",
+      entryTime: "09:00",
+      exitDate: "2026-07-03",
+      exitTime: "09:00"
+    }
+  ];
+
+  const entryComplete = entryDate && entryTime && !entryError;
+  const exitComplete = exitDate && exitTime && !exitError && !dateRangeError;
+
+  const currentVehicleConfig = VEHICLE_CONFIGS[vehicleType];
+  const VehicleIcon = currentVehicleConfig.icon;
+
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans transition-colors duration-300 pb-20 relative">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 bg-grid-pattern text-slate-900 dark:text-slate-100 font-sans transition-colors duration-300 pb-20 relative overflow-hidden">
       
-      {/* 1. Header */}
-      <header className="sticky top-0 z-40 w-full border-b border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md transition-all duration-300">
+      {/* Background Decorative Blur Circles */}
+      <div className="absolute top-10 left-10 w-[450px] h-[450px] rounded-full bg-blue-500/10 dark:bg-indigo-500/5 blur-[130px] pointer-events-none animate-float" />
+      <div className="absolute bottom-20 right-10 w-[450px] h-[450px] rounded-full bg-emerald-500/10 dark:bg-emerald-500/5 blur-[130px] pointer-events-none animate-float" style={{ animationDelay: "-4s" }} />
+
+      {/* Navigation Header */}
+      <header className="sticky top-0 z-40 w-full border-b border-slate-200/80 dark:border-slate-800/50 bg-white/75 dark:bg-slate-950/70 backdrop-blur-md transition-all duration-300">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center space-x-3">
-            <div className="bg-blue-600 dark:bg-blue-500 p-2.5 rounded-xl text-white shadow-md shadow-blue-500/20 transform hover:scale-105 transition-transform">
+            <div className="bg-gradient-to-tr from-blue-600 to-indigo-500 p-2.5 rounded-xl text-white shadow-lg shadow-blue-500/20 transform hover:scale-105 transition-transform duration-300">
               <ParkingCircle className="h-6 w-6" />
             </div>
             <div>
-              <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center">
+              <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-slate-900 dark:text-white flex items-center gap-1.5">
                 Smart Parking
-                <span className="ml-1.5 text-[10px] px-2 py-0.5 rounded-full font-semibold bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900">
-                  Engine V1.0
+                <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-gradient-to-r from-blue-500/10 to-indigo-500/10 dark:from-blue-500/20 dark:to-indigo-500/10 text-blue-700 dark:text-indigo-300 border border-blue-500/15">
+                  Engine V2.0
                 </span>
               </h1>
               <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 font-medium">
@@ -236,280 +423,388 @@ function App() {
 
           <button
             onClick={() => setDarkMode(!darkMode)}
-            className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800/80 text-slate-500 dark:text-slate-400 transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+            className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800/80 text-slate-500 dark:text-slate-400 transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/40 shadow-sm"
             aria-label="Toggle theme"
           >
-            {darkMode ? <Sun className="h-5 w-5 text-amber-500" /> : <Moon className="h-5 w-5" />}
+            {darkMode ? <Sun className="h-5 w-5 text-amber-500 animate-pulse" /> : <Moon className="h-5 w-5" />}
           </button>
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-10">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8 relative z-10">
         
-        {/* 2. Hero Section */}
-        <section className="relative overflow-hidden rounded-3xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900 shadow-xl shadow-slate-200/30 dark:shadow-none p-6 sm:p-10 flex flex-col md:flex-row items-center justify-between gap-8 transition-all duration-300">
-          <div className="absolute inset-0 bg-gradient-to-br from-blue-50/40 via-transparent to-emerald-50/20 dark:from-blue-950/10 dark:to-transparent pointer-events-none" />
-          <div className="space-y-4 max-w-xl relative z-10">
-            <div className="inline-flex items-center space-x-1.5 bg-blue-50 dark:bg-blue-950/60 border border-blue-100 dark:border-blue-900 px-3 py-1 rounded-full text-[11px] font-semibold text-blue-700 dark:text-blue-300">
-              <Building2 className="h-3.5 w-3.5" />
+        {/* Banner Section */}
+        <section className="relative overflow-hidden rounded-3xl border border-slate-200/50 dark:border-slate-800/50 bg-white/60 dark:bg-slate-900/30 backdrop-blur-md shadow-xl shadow-slate-200/10 dark:shadow-none p-6 sm:p-8 flex flex-col lg:flex-row items-center justify-between gap-8 transition-all duration-300">
+          <div className="absolute inset-0 bg-gradient-to-br from-blue-50/20 via-transparent to-indigo-50/10 dark:from-indigo-950/5 dark:to-transparent pointer-events-none" />
+          <div className="space-y-4 max-w-xl relative z-10 text-center lg:text-left">
+            <div className="inline-flex items-center space-x-1.5 bg-indigo-500/10 dark:bg-indigo-400/10 border border-indigo-200/30 dark:border-indigo-800/20 px-3.5 py-1 rounded-full text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+              <Building2 className="h-3.5 w-3.5 animate-pulse" />
               <span>Municipal Mobility Standard</span>
             </div>
-            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-tight">
-              Smart Parking <br/>
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-emerald-500 dark:from-blue-400 dark:to-emerald-400">
-                Billing System
+            <h2 className="text-3xl sm:text-4xl font-black text-slate-900 dark:text-white tracking-tight leading-tight">
+              Smart Parking <br className="hidden sm:inline" />
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-indigo-500 dark:from-blue-400 dark:to-indigo-400">
+                Billing System Dashboard
               </span>
             </h2>
-            <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed max-w-lg">
-              Calculate parking charges accurately using hourly billing, grace period, daily caps, lost ticket penalties, and multi-day billing.
+            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed max-w-lg mx-auto lg:mx-0">
+              Check real-time parking tariffs, simulate check-ins/check-outs, and review calculated receipts dynamically with built-in grace periods, caps, and vehicle configuration details.
             </p>
           </div>
 
-          {/* Parking Illustration */}
-          <div className="w-full max-w-[340px] md:max-w-[400px] flex-shrink-0 relative">
-            <div className="absolute -inset-1 bg-gradient-to-r from-blue-500 to-emerald-400 rounded-2xl blur opacity-15 dark:opacity-30 animate-pulse" />
-            <div className="bg-slate-100 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60 rounded-2xl p-6 relative overflow-hidden flex flex-col items-center">
+          {/* Interactive Gate Illustration SVG */}
+          <div className="w-full max-w-[340px] md:max-w-[380px] flex-shrink-0 relative">
+            <div className="absolute -inset-1 bg-gradient-to-r from-blue-500 to-indigo-500 rounded-3xl blur-xl opacity-20 dark:opacity-30 animate-pulse" />
+            <div className="bg-white/80 dark:bg-slate-900/80 border border-white/60 dark:border-slate-800/50 rounded-2xl p-5 relative overflow-hidden flex flex-col items-center shadow-lg">
+              
               <svg viewBox="0 0 300 180" className="w-full h-auto text-slate-400 dark:text-slate-500">
-                <rect x="20" y="140" width="260" height="10" rx="3" className="fill-slate-300 dark:fill-slate-700" />
-                <rect x="50" y="60" width="30" height="80" rx="4" className="fill-blue-600 dark:fill-blue-500" />
-                <rect x="55" y="70" width="20" height="20" rx="2" className="fill-slate-900" />
-                <circle cx="65" cy="80" r="4" className="fill-emerald-400 animate-pulse" />
-                <g className="origin-[65px_100px] rotate-[0deg] transition-transform duration-1000">
-                  <rect x="75" y="96" width="160" height="8" rx="2" className="fill-amber-500" />
-                  <rect x="90" y="96" width="15" height="8" className="fill-white" />
-                  <rect x="120" y="96" width="15" height="8" className="fill-white" />
-                  <rect x="150" y="96" width="15" height="8" className="fill-white" />
-                  <rect x="180" y="96" width="15" height="8" className="fill-white" />
-                  <rect x="210" y="96" width="15" height="8" className="fill-white" />
+                {/* Ground grid */}
+                <path d="M 10,140 L 290,140" stroke="currentColor" strokeWidth="2" strokeDasharray="4 4" className="opacity-45" />
+                <rect x="20" y="140" width="260" height="8" rx="2" className="fill-slate-300 dark:fill-slate-700" />
+                
+                {/* Sensor path */}
+                <path d="M 65,100 L 160,100 L 190,130" fill="none" stroke="url(#line-grad)" strokeWidth="1.5" strokeDasharray="3 3" className="opacity-70" />
+                
+                {/* Gate Column */}
+                <rect x="50" y="55" width="28" height="85" rx="5" className="fill-indigo-600 dark:fill-indigo-500" />
+                <rect x="54" y="62" width="20" height="20" rx="3" className="fill-slate-950" />
+                
+                {/* Status LED */}
+                <circle cx="64" cy="72" r="3.5" className={calculated && !isLostTicket ? "fill-emerald-400 animate-pulse" : "fill-rose-500 animate-pulse"} />
+                
+                {/* RFID Symbol */}
+                <path d="M 59,95 H 69" stroke="white" strokeWidth="1.5" />
+                <path d="M 59,100 H 69" stroke="white" strokeWidth="1.5" />
+                <path d="M 59,105 H 65" stroke="white" strokeWidth="1.5" />
+
+                {/* Gate Arm */}
+                <g 
+                  className="origin-[64px_100px] transition-transform duration-700 ease-out" 
+                  style={{ transform: calculated && !isLostTicket ? "rotate(-50deg)" : "rotate(0deg)" }}
+                >
+                  <rect x="74" y="96" width="165" height="8" rx="3" className="fill-amber-500" />
+                  <rect x="85" y="96" width="12" height="8" className="fill-white" />
+                  <rect x="110" y="96" width="12" height="8" className="fill-white" />
+                  <rect x="135" y="96" width="12" height="8" className="fill-white" />
+                  <rect x="160" y="96" width="12" height="8" className="fill-white" />
+                  <rect x="185" y="96" width="12" height="8" className="fill-white" />
+                  <rect x="210" y="96" width="12" height="8" className="fill-white" />
+                  <circle cx="235" cy="100" r="6" className="fill-rose-500" />
                 </g>
-                <g className="translate-x-[20px] transition-transform duration-1000">
-                  <path d="M 120,130 H 220 V 110 H 200 L 180,90 H 140 L 120,110 Z" className="fill-emerald-500 dark:fill-emerald-600" />
-                  <circle cx="150" cy="130" r="12" className="fill-slate-900" />
-                  <circle cx="150" cy="130" r="6" className="fill-slate-400" />
-                  <circle cx="190" cy="130" r="12" className="fill-slate-900" />
-                  <circle cx="190" cy="130" r="6" className="fill-slate-400" />
-                  <rect x="145" y="95" width="30" height="15" className="fill-blue-100 dark:fill-blue-900/60" />
+
+                {/* Moving vehicle representation */}
+                <g className="translate-x-[25px] transition-transform duration-700">
+                  <path d="M 125,130 H 225 V 108 H 202 L 182,86 H 144 L 125,108 Z" className={vehicleType === "ev" ? "fill-emerald-500/80" : "fill-blue-500/80 dark:fill-indigo-600/85"} />
+                  {/* Car Glass */}
+                  <path d="M 148,92 H 178 L 194,108 H 132 Z" className="fill-slate-200 dark:fill-slate-900/60 opacity-80" />
+                  <circle cx="152" cy="130" r="11" className="fill-slate-900" />
+                  <circle cx="152" cy="130" r="5" className="fill-slate-400" />
+                  <circle cx="198" cy="130" r="11" className="fill-slate-900" />
+                  <circle cx="198" cy="130" r="5" className="fill-slate-400" />
+                  {/* Glowing headlight */}
+                  <path d="M 125,115 L 100,122 L 100,110 Z" className={vehicleType === "ev" ? "fill-emerald-300 opacity-60" : "fill-amber-300 opacity-60"} />
                 </g>
+
+                <defs>
+                  <linearGradient id="line-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#3b82f6" />
+                    <stop offset="100%" stopColor="#6366f1" />
+                  </linearGradient>
+                </defs>
               </svg>
-              <div className="mt-4 flex items-center space-x-2 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-ping" />
-                <span>Gate Active: License OCR Enabled</span>
+
+              <div className="mt-4 flex items-center space-x-2 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-800/80 text-xs font-semibold text-slate-600 dark:text-slate-350">
+                <span className={`h-2.5 w-2.5 rounded-full ${calculated && !isLostTicket ? "bg-emerald-500 animate-ping" : "bg-blue-500 animate-ping"}`} />
+                <span>{calculated && !isLostTicket ? "Tariff Active - Gate Open" : "OCR License scanner idle"}</span>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Form and Summary Grid */}
+        {/* Preset Scenarios Panel */}
+        <section className="bg-white/50 dark:bg-slate-900/20 border border-slate-200/50 dark:border-slate-800/50 rounded-2xl p-5 space-y-3">
+          <div className="flex items-center space-x-2 text-slate-700 dark:text-slate-300">
+            <Info className="h-4.5 w-4.5 text-indigo-500" />
+            <h3 className="text-sm font-extrabold">Quick-Fill Scenario Simulations</h3>
+          </div>
+          <div className="flex flex-wrap gap-2.5">
+            {PRESETS.map((preset, idx) => (
+              <button
+                key={idx}
+                onClick={() => handlePresetSelect(preset)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold transition-all border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-400 shadow-sm transform hover:-translate-y-0.5 active:translate-y-0"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {/* Dashboard Panels Grid */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           
-          {/* Left Column: Input Panel & Rules */}
-          <div className="lg:col-span-7 flex flex-col justify-between space-y-8">
+          {/* Left Column: Form Details & Guidelines */}
+          <div className="lg:col-span-7 flex flex-col space-y-8">
             
-            {/* 3. Parking Details Card */}
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-lg shadow-slate-200/20 dark:shadow-none p-6 sm:p-8 space-y-6 flex-grow">
-              <div className="flex items-center space-x-3 border-b border-slate-100 dark:border-slate-800 pb-4">
-                <div className="bg-blue-100 dark:bg-blue-950 p-2.5 rounded-xl text-blue-600 dark:text-blue-400">
-                  <Car className="h-5 w-5" />
+            {/* Input Log Card */}
+            <div className="glass-card rounded-3xl p-6 sm:p-8 space-y-6 flex-grow flex flex-col justify-between">
+              <div className="space-y-6">
+                
+                <div className="flex items-center justify-between border-b border-slate-200/50 dark:border-slate-800/50 pb-4">
+                  <div className="flex items-center space-x-3">
+                    <div className="bg-gradient-to-tr from-blue-500/10 to-indigo-500/15 p-2.5 rounded-xl text-indigo-600 dark:text-indigo-455 border border-indigo-500/10">
+                      <Ticket className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="font-extrabold text-lg text-slate-900 dark:text-white">Parking Log Entry</h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">Configure parameters to calculate rates</p>
+                    </div>
+                  </div>
+                  
+                  {entryComplete && exitComplete && !isLostTicket && (
+                    <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-full">
+                      <Check className="h-3 w-3" />
+                      <span>Ready to compute</span>
+                    </span>
+                  )}
                 </div>
-                <div>
-                  <h3 className="font-bold text-lg text-slate-900 dark:text-white">Parking Log Entry</h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Input timestamp credentials to query billing receipt</p>
-                </div>
+
+                <form onSubmit={(e) => handleCalculate(e)} className="space-y-6">
+                  
+                  {/* Vehicle Type Selection */}
+                  <div className="space-y-3">
+                    <label className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider block">
+                      Select Vehicle Category
+                    </label>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      {Object.entries(VEHICLE_CONFIGS).map(([key, config]) => {
+                        const Icon = config.icon;
+                        const isSelected = vehicleType === key;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => {
+                              setVehicleType(key as any);
+                              setCalculated(false);
+                            }}
+                            className={`flex flex-col items-center justify-center p-3.5 rounded-2xl border transition-all duration-300 text-center gap-2 cursor-pointer ${
+                              isSelected
+                                ? "bg-indigo-600/5 border-indigo-500 ring-2 ring-indigo-500/10 text-indigo-600 dark:text-indigo-400"
+                                : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-350 dark:hover:border-slate-700"
+                            }`}
+                          >
+                            <Icon className={`h-6 w-6 ${isSelected ? "text-indigo-500 scale-110" : "text-slate-400"} transition-all`} />
+                            <div>
+                              <span className="block text-xs font-bold whitespace-nowrap">{config.name}</span>
+                              <span className="block text-[10px] text-slate-400 dark:text-slate-500 font-semibold mt-0.5">₹{config.hourlyRate}/hr</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Lost Ticket Switch */}
+                  <div className="flex items-center justify-between p-4 bg-slate-500/5 dark:bg-slate-800/10 border border-slate-200/60 dark:border-slate-800/40 rounded-2xl transition-all hover:bg-slate-500/10 dark:hover:bg-slate-800/20">
+                    <div className="flex items-center space-x-3">
+                      <FileWarning className="h-5 w-5 text-amber-500" />
+                      <div>
+                        <label htmlFor="lost-ticket" className="block text-sm font-semibold text-slate-900 dark:text-white cursor-pointer">
+                          Lost Ticket Penalty
+                        </label>
+                        <span className="text-xs text-slate-500 dark:text-slate-400 block font-medium">
+                          Bypasses duration and applies ₹{currentVehicleConfig.lostPenalty} fee
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      id="lost-ticket"
+                      onClick={() => {
+                        setIsLostTicket(!isLostTicket);
+                        setEntryError("");
+                        setExitError("");
+                        setDateRangeError("");
+                      }}
+                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors duration-350 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 ${
+                        isLostTicket ? "bg-amber-500 animate-pulse-border" : "bg-slate-300 dark:bg-slate-700"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform duration-350 ${
+                          isLostTicket ? "translate-x-6" : "translate-x-1"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {/* Check-In / Check-Out Timestamps container */}
+                  <div className={`grid grid-cols-1 sm:grid-cols-2 gap-5 transition-all duration-300 ${isLostTicket ? "opacity-20 pointer-events-none" : "opacity-100"}`}>
+                    
+                    {/* Check-In Inputs */}
+                    <div className="space-y-4 bg-slate-500/5 dark:bg-slate-900/10 p-4 rounded-2xl border border-slate-200/40 dark:border-slate-800/30">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-[10px] font-bold text-blue-600 dark:text-blue-400 tracking-wider uppercase flex items-center space-x-1.5">
+                          <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />
+                          <span>Check-In</span>
+                        </h4>
+                        {entryComplete && <Check className="h-4 w-4 text-emerald-500" />}
+                      </div>
+                      
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] font-extrabold text-slate-500 dark:text-slate-400 uppercase">Entry Date</label>
+                        <div className="relative">
+                          <input
+                            type="date"
+                            value={entryDate}
+                            onChange={(e) => {
+                              setEntryDate(e.target.value);
+                              setEntryError("");
+                              setDateRangeError("");
+                            }}
+                            disabled={isLostTicket}
+                            className={`w-full px-3.5 py-2.5 bg-white dark:bg-slate-950 border rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500/40 transition-all dark:text-white ${
+                              entryError ? "border-rose-500 focus:ring-rose-500/30" : "border-slate-200 dark:border-slate-800"
+                            }`}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] font-extrabold text-slate-500 dark:text-slate-400 uppercase">Entry Time</label>
+                        <input
+                          type="time"
+                          value={entryTime}
+                          onChange={(e) => {
+                            setEntryTime(e.target.value);
+                            setEntryError("");
+                            setDateRangeError("");
+                          }}
+                          disabled={isLostTicket}
+                          className={`w-full px-3.5 py-2.5 bg-white dark:bg-slate-950 border rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500/40 transition-all dark:text-white ${
+                            entryError ? "border-rose-500 focus:ring-rose-500/30" : "border-slate-200 dark:border-slate-800"
+                          }`}
+                        />
+                      </div>
+                      {entryError && <p className="text-rose-500 text-[11px] font-semibold">{entryError}</p>}
+                    </div>
+
+                    {/* Check-Out Inputs */}
+                    <div className="space-y-4 bg-slate-500/5 dark:bg-slate-900/10 p-4 rounded-2xl border border-slate-200/40 dark:border-slate-800/30">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 tracking-wider uppercase flex items-center space-x-1.5">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                          <span>Check-Out</span>
+                        </h4>
+                        {exitComplete && <Check className="h-4 w-4 text-emerald-500" />}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] font-extrabold text-slate-500 dark:text-slate-400 uppercase">Exit Date</label>
+                        <input
+                          type="date"
+                          value={exitDate}
+                          onChange={(e) => {
+                            setExitDate(e.target.value);
+                            setExitError("");
+                            setDateRangeError("");
+                          }}
+                          disabled={isLostTicket}
+                          className={`w-full px-3.5 py-2.5 bg-white dark:bg-slate-950 border rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500/40 transition-all dark:text-white ${
+                            exitError ? "border-rose-500 focus:ring-rose-500/30" : "border-slate-200 dark:border-slate-800"
+                          }`}
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] font-extrabold text-slate-500 dark:text-slate-400 uppercase">Exit Time</label>
+                        <input
+                          type="time"
+                          value={exitTime}
+                          onChange={(e) => {
+                            setExitTime(e.target.value);
+                            setExitError("");
+                            setDateRangeError("");
+                          }}
+                          disabled={isLostTicket}
+                          className={`w-full px-3.5 py-2.5 bg-white dark:bg-slate-950 border rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500/40 transition-all dark:text-white ${
+                            exitError ? "border-rose-500 focus:ring-rose-500/30" : "border-slate-200 dark:border-slate-800"
+                          }`}
+                        />
+                      </div>
+                      {exitError && <p className="text-rose-500 text-[11px] font-semibold">{exitError}</p>}
+                    </div>
+
+                  </div>
+
+                  {/* Range Error Alert */}
+                  {dateRangeError && (
+                    <div className="p-3.5 bg-rose-500/10 dark:bg-rose-950/20 border border-rose-500/20 rounded-xl text-rose-800 dark:text-rose-350 text-xs font-bold flex items-center space-x-2">
+                      <AlertTriangle className="h-4.5 w-4.5 flex-shrink-0 text-rose-500" />
+                      <span>{dateRangeError}</span>
+                    </div>
+                  )}
+                </form>
               </div>
 
-              <form onSubmit={handleCalculate} className="space-y-6">
-                
-                {/* Lost Ticket Switch */}
-                <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/40 border border-slate-200/50 dark:border-slate-800/50 rounded-2xl transition-all">
-                  <div className="flex items-center space-x-3">
-                    <FileWarning className="h-5 w-5 text-amber-500" />
-                    <div>
-                      <label htmlFor="lost-ticket" className="block text-sm font-semibold text-slate-900 dark:text-white cursor-pointer">
-                        Lost Ticket Penalty
-                      </label>
-                      <span className="text-xs text-slate-500 dark:text-slate-400 block font-normal">
-                        Bypasses duration and applies ₹1000 charge
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    id="lost-ticket"
-                    onClick={() => {
-                      setIsLostTicket(!isLostTicket);
-                      setEntryError("");
-                      setExitError("");
-                      setDateRangeError("");
-                    }}
-                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-blue-500/50 ${
-                      isLostTicket ? "bg-amber-500" : "bg-slate-300 dark:bg-slate-700"
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform duration-300 ${
-                        isLostTicket ? "translate-x-6" : "translate-x-1"
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {/* Date / Time Inputs Container */}
-                <div className={`grid grid-cols-1 sm:grid-cols-2 gap-6 transition-opacity duration-300 ${isLostTicket ? "opacity-30 pointer-events-none" : "opacity-100"}`}>
-                  
-                  {/* Entry Group */}
-                  <div className="space-y-4 bg-slate-50/60 dark:bg-slate-900/40 p-4 rounded-2xl border border-slate-200/50 dark:border-slate-800/50">
-                    <h4 className="text-xs font-bold text-blue-600 dark:text-blue-400 tracking-wider uppercase flex items-center space-x-1.5">
-                      <span className="h-1.5 w-1.5 rounded-full bg-blue-600 dark:bg-blue-400" />
-                      <span>Check-In Coordinates</span>
-                    </h4>
-                    
-                    <div className="space-y-2">
-                      <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">Entry Date</label>
-                      <input
-                        type="date"
-                        value={entryDate}
-                        onChange={(e) => {
-                          setEntryDate(e.target.value);
-                          setEntryError("");
-                          setDateRangeError("");
-                        }}
-                        disabled={isLostTicket}
-                        className={`w-full px-3.5 py-2.5 bg-white dark:bg-slate-950 border rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/40 transition-all dark:text-white ${
-                          entryError ? "border-rose-500 focus:ring-rose-500/30" : "border-slate-200 dark:border-slate-800"
-                        }`}
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">Entry Time</label>
-                      <input
-                        type="time"
-                        value={entryTime}
-                        onChange={(e) => {
-                          setEntryTime(e.target.value);
-                          setEntryError("");
-                          setDateRangeError("");
-                        }}
-                        disabled={isLostTicket}
-                        className={`w-full px-3.5 py-2.5 bg-white dark:bg-slate-950 border rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/40 transition-all dark:text-white ${
-                          entryError ? "border-rose-500 focus:ring-rose-500/30" : "border-slate-200 dark:border-slate-800"
-                        }`}
-                      />
-                    </div>
-                    {entryError && <p className="text-rose-500 text-[11px] font-medium">{entryError}</p>}
-                  </div>
-
-                  {/* Exit Group */}
-                  <div className="space-y-4 bg-slate-50/60 dark:bg-slate-900/40 p-4 rounded-2xl border border-slate-200/50 dark:border-slate-800/50">
-                    <h4 className="text-xs font-bold text-emerald-600 dark:text-emerald-400 tracking-wider uppercase flex items-center space-x-1.5">
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
-                      <span>Check-Out Coordinates</span>
-                    </h4>
-
-                    <div className="space-y-2">
-                      <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">Exit Date</label>
-                      <input
-                        type="date"
-                        value={exitDate}
-                        onChange={(e) => {
-                          setExitDate(e.target.value);
-                          setExitError("");
-                          setDateRangeError("");
-                        }}
-                        disabled={isLostTicket}
-                        className={`w-full px-3.5 py-2.5 bg-white dark:bg-slate-950 border rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/40 transition-all dark:text-white ${
-                          exitError ? "border-rose-500 focus:ring-rose-500/30" : "border-slate-200 dark:border-slate-800"
-                        }`}
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">Exit Time</label>
-                      <input
-                        type="time"
-                        value={exitTime}
-                        onChange={(e) => {
-                          setExitTime(e.target.value);
-                          setExitError("");
-                          setDateRangeError("");
-                        }}
-                        disabled={isLostTicket}
-                        className={`w-full px-3.5 py-2.5 bg-white dark:bg-slate-950 border rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/40 transition-all dark:text-white ${
-                          exitError ? "border-rose-500 focus:ring-rose-500/30" : "border-slate-200 dark:border-slate-800"
-                        }`}
-                      />
-                    </div>
-                    {exitError && <p className="text-rose-500 text-[11px] font-medium">{exitError}</p>}
-                  </div>
-
-                </div>
-
-                {/* Date range validation warning banner */}
-                {dateRangeError && (
-                  <div className="p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-150 dark:border-rose-900/60 rounded-xl text-rose-800 dark:text-rose-200 text-xs font-medium flex items-center space-x-2">
-                    <AlertTriangle className="h-4 w-4 flex-shrink-0" />
-                    <span>{dateRangeError}</span>
-                  </div>
-                )}
-
-                {/* Form Buttons */}
-                <div className="flex gap-4 pt-2">
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="flex-1 inline-flex justify-center items-center px-5 py-3 rounded-xl bg-blue-600 dark:bg-blue-500 hover:bg-blue-700 dark:hover:bg-blue-600 text-white font-semibold text-sm shadow-lg shadow-blue-500/25 hover:shadow-blue-500/35 transition-all transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-60 disabled:pointer-events-none"
-                  >
-                    {loading ? (
-                      <span className="flex items-center space-x-2">
-                        <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
-                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                        </svg>
-                        <span>Querying tariff...</span>
-                      </span>
-                    ) : (
-                      <>
-                        <Play className="h-4.5 w-4.5 mr-2 fill-current" />
-                        Calculate Fee
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleReset}
-                    className="px-5 py-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900 font-semibold text-sm transition-all flex items-center space-x-2 focus:outline-none focus:ring-2 focus:ring-slate-500/30"
-                  >
-                    <RefreshCw className="h-4 w-4" />
-                    <span>Reset</span>
-                  </button>
-                </div>
-
-              </form>
+              {/* Form Buttons */}
+              <div className="flex gap-4 pt-6 mt-6 border-t border-slate-200/50 dark:border-slate-800/50">
+                <button
+                  type="button"
+                  onClick={() => handleCalculate()}
+                  disabled={loading}
+                  className="flex-1 inline-flex justify-center items-center px-6 py-3.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-extrabold text-sm shadow-md hover:shadow-lg shadow-indigo-500/10 hover:shadow-indigo-500/20 transition-all transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-60 disabled:pointer-events-none cursor-pointer"
+                >
+                  {loading ? (
+                    <span className="flex items-center space-x-2">
+                      <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                      </svg>
+                      <span>Querying tariff...</span>
+                    </span>
+                  ) : (
+                    <>
+                      <Play className="h-4.5 w-4.5 mr-2 fill-current" />
+                      Calculate Parking Fee
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="px-6 py-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/50 dark:bg-slate-950/40 text-slate-700 dark:text-slate-350 hover:bg-slate-100 dark:hover:bg-slate-900 font-extrabold text-sm transition-all flex items-center space-x-2 focus:outline-none focus:ring-2 focus:ring-slate-500/30 cursor-pointer"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  <span>Reset</span>
+                </button>
+              </div>
             </div>
 
-            {/* 5. Parking Billing Rules Card */}
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-lg shadow-slate-200/10 dark:shadow-none p-6 sm:p-8 space-y-6">
-              <div className="flex items-center space-x-3 border-b border-slate-100 dark:border-slate-800 pb-4">
-                <div className="bg-emerald-100 dark:bg-emerald-950 p-2.5 rounded-xl text-emerald-600 dark:text-emerald-400">
+            {/* Parking Guidelines Card */}
+            <div className="glass-card rounded-3xl p-6 sm:p-8 space-y-6">
+              <div className="flex items-center space-x-3 border-b border-slate-200/50 dark:border-slate-800/50 pb-4">
+                <div className="bg-emerald-500/10 p-2.5 rounded-xl text-emerald-600 dark:text-emerald-400 border border-emerald-500/10">
                   <CheckCircle2 className="h-5 w-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-lg text-slate-900 dark:text-white">Regulatory Tariff Guidelines</h3>
+                  <h3 className="font-extrabold text-lg text-slate-900 dark:text-white">Regulatory Tariff Guidelines</h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">Official billing schedules mandated by Municipal Board</p>
                 </div>
               </div>
 
-              <ul className="space-y-3">
+              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {[
-                  "First 15 minutes are free (Grace Period).",
-                  "Every started hour is charged.",
-                  "Partial hours are rounded upward using round-up rules.",
-                  "Maximum daily charge (Daily Cap) of ₹500 applies every 24 hours.",
-                  "Lost ticket incurs a fixed ₹1000 penalty.",
-                  "Multi-day parking is billed as capped days plus remaining hours."
+                  "First 15 minutes of stay are completely free (Grace Period).",
+                  "Every started hour is charged in full.",
+                  "Lost slips bypass duration and apply a flat vehicle penalty.",
+                  "Stay limits cap charges every 24 hours (Daily Cap).",
+                  "Multi-day parking counts full days capped plus remaining hours.",
+                  "Eco-discounts applied automatically to EV categories."
                 ].map((rule, idx) => (
-                  <li key={idx} className="flex items-start space-x-2.5 text-sm text-slate-600 dark:text-slate-400">
-                    <ChevronRight className="h-4 w-4 text-emerald-500 flex-shrink-0 mt-0.5" />
+                  <li key={idx} className="flex items-start space-x-2.5 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
+                    <ChevronRight className="h-4 w-4 text-indigo-500 flex-shrink-0 mt-0.5" />
                     <span>{rule}</span>
                   </li>
                 ))}
@@ -518,131 +813,231 @@ function App() {
 
           </div>
 
-          {/* Right Column: 4. Billing Summary Card */}
+          {/* Right Column: Ticket Invoice Card */}
           <div className="lg:col-span-5 flex">
-            <div className="w-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-xl shadow-slate-200/30 dark:shadow-none p-6 sm:p-8 space-y-6 relative overflow-hidden flex flex-col justify-between">
+            <div className="w-full glass-card ticket-card rounded-3xl p-6 sm:p-8 space-y-5 relative overflow-visible flex flex-col justify-between border-slate-200/80 dark:border-slate-800/50">
               
-              <div className="absolute -top-16 -right-16 w-32 h-32 rounded-full bg-blue-500/10 dark:bg-blue-500/5 blur-3xl pointer-events-none" />
+              {/* Ticket cutouts */}
+              <div className="ticket-cutout-left" style={{ "--cutout-top": "66%" } as React.CSSProperties} />
+              <div className="ticket-cutout-right" style={{ "--cutout-top": "66%" } as React.CSSProperties} />
+              <div className="absolute -top-16 -right-16 w-32 h-32 rounded-full bg-indigo-500/10 dark:bg-indigo-500/5 blur-3xl pointer-events-none" />
 
-              <div className="space-y-6 flex-grow">
-                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
-                  <h3 className="font-bold text-lg text-slate-900 dark:text-white flex items-center">
+              <div className="space-y-5 flex-grow">
+                <div className="flex items-center justify-between border-b border-slate-200/50 dark:border-slate-800/50 pb-4">
+                  <h3 className="font-extrabold text-lg text-slate-900 dark:text-white flex items-center">
                     Billing Invoice
                   </h3>
-                  <span className={`px-2.5 py-1 text-[11px] rounded-full font-bold border transition-colors ${
+                  <span className={`px-3 py-0.5 text-[10px] rounded-full font-bold border transition-colors ${
                     calculated 
-                      ? "bg-blue-100 dark:bg-blue-950 border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-300"
+                      ? "bg-indigo-500/10 dark:bg-indigo-500/20 border-indigo-500/20 text-indigo-700 dark:text-indigo-300"
                       : "bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500"
                   }`}>
-                    {calculated ? "Invoice Rendered" : "Estimate Only"}
+                    {calculated ? "Slip Generated" : "Estimate"}
                   </span>
                 </div>
 
                 {/* Details Breakdown */}
                 <div className="space-y-4">
                   
+                  {/* Category info */}
+                  <div className="flex justify-between items-center bg-slate-500/5 p-3 rounded-xl border border-slate-200/40 dark:border-slate-800/20 text-xs">
+                    <span className="font-bold text-slate-500 dark:text-slate-400">Vehicle Category:</span>
+                    <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                      <VehicleIcon className="h-4 w-4 text-indigo-500" />
+                      <span>{currentVehicleConfig.name}</span>
+                    </div>
+                  </div>
+
                   {/* Durations */}
-                  <div className="space-y-3">
-                    <h4 className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Durations</h4>
-                    <div className="space-y-2 text-sm">
+                  <div className="space-y-2">
+                    <h4 className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Durations</h4>
+                    <div className="space-y-2 text-xs sm:text-sm">
                       <div className="flex justify-between">
-                        <span className="text-slate-500 dark:text-slate-400">Total Duration</span>
-                        <span className="font-semibold text-slate-900 dark:text-white">
+                        <span className="text-slate-500 dark:text-slate-400 font-medium">Total Duration</span>
+                        <span className="font-bold text-slate-900 dark:text-white">
                           {calculated && results ? results.totalDurationStr : "—"}
                         </span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-500 dark:text-slate-400">Billable Minutes</span>
-                        <span className="font-semibold text-slate-900 dark:text-white">
+                        <span className="text-slate-500 dark:text-slate-400 font-medium">Billable Minutes</span>
+                        <span className="font-bold text-slate-900 dark:text-white">
                           {calculated && results ? (isLostTicket ? "N/A" : `${results.billableMinutes} mins`) : "—"}
                         </span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-500 dark:text-slate-400">Billable Hours</span>
-                        <span className="font-semibold text-slate-900 dark:text-white">
+                        <span className="text-slate-500 dark:text-slate-400 font-medium">Billable Hours</span>
+                        <span className="font-bold text-slate-900 dark:text-white">
                           {calculated && results ? (isLostTicket ? "N/A" : `${results.billableHours} hrs`) : "—"}
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <hr className="border-slate-100 dark:border-slate-800" />
+                  <hr className="border-slate-200/50 dark:border-slate-800/40" />
 
                   {/* Config & Rates */}
-                  <div className="space-y-3">
-                    <h4 className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Tariff Rules</h4>
-                    <div className="space-y-2 text-sm">
+                  <div className="space-y-2">
+                    <h4 className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Tariff Rules ({currentVehicleConfig.name})</h4>
+                    <div className="space-y-2 text-xs sm:text-sm">
                       <div className="flex justify-between">
-                        <span className="text-slate-500 dark:text-slate-400">Hourly Rate</span>
-                        <span className="font-semibold text-slate-900 dark:text-white">₹50</span>
+                        <span className="text-slate-500 dark:text-slate-400 font-medium font-medium">Hourly Rate</span>
+                        <span className="font-bold text-slate-900 dark:text-white">₹{currentVehicleConfig.hourlyRate}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-500 dark:text-slate-400">Grace Period</span>
-                        <span className="font-semibold text-slate-900 dark:text-white">15 minutes</span>
+                        <span className="text-slate-500 dark:text-slate-400 font-medium">Grace Period</span>
+                        <span className="font-bold text-slate-900 dark:text-white">15 minutes</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-500 dark:text-slate-400">Daily Cap</span>
-                        <span className="font-semibold text-slate-900 dark:text-white">₹500</span>
+                        <span className="text-slate-500 dark:text-slate-400 font-medium">Daily Cap</span>
+                        <span className="font-bold text-slate-900 dark:text-white">₹{currentVehicleConfig.dailyCap}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-500 dark:text-slate-400">Lost Ticket Penalty</span>
-                        <span className="font-semibold text-slate-900 dark:text-white">₹1000</span>
+                        <span className="text-slate-500 dark:text-slate-400 font-medium">Lost Ticket Penalty</span>
+                        <span className="font-bold text-slate-900 dark:text-white">₹{currentVehicleConfig.lostPenalty}</span>
                       </div>
                     </div>
                   </div>
 
-                  <hr className="border-slate-100 dark:border-slate-800" />
+                  <hr className="border-slate-200/50 dark:border-slate-800/40" />
 
                   {/* Calculations */}
-                  <div className="space-y-3">
-                    <h4 className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Breakdown</h4>
-                    <div className="space-y-2 text-sm">
+                  <div className="space-y-2">
+                    <h4 className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Calculations</h4>
+                    <div className="space-y-2 text-xs sm:text-sm">
                       <div className="flex justify-between">
-                        <span className="text-slate-500 dark:text-slate-400">Full Day Charges</span>
-                        <span className="font-semibold text-slate-900 dark:text-white">
+                        <span className="text-slate-500 dark:text-slate-400 font-medium">Full Day Charges</span>
+                        <span className="font-bold text-slate-900 dark:text-white">
                           {calculated && results ? (isLostTicket ? "N/A" : `₹${results.fullDayCharges}`) : "—"}
                         </span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-500 dark:text-slate-400">Remaining Charges</span>
-                        <span className="font-semibold text-slate-900 dark:text-white">
+                        <span className="text-slate-500 dark:text-slate-400 font-medium">Remaining Charges</span>
+                        <span className="font-bold text-slate-900 dark:text-white">
                           {calculated && results ? (isLostTicket ? "N/A" : `₹${results.remainingCharges}`) : "—"}
                         </span>
                       </div>
                       {isLostTicket && (
-                        <div className="flex justify-between text-amber-600 dark:text-amber-400">
-                          <span className="font-medium flex items-center gap-1">
+                        <div className="flex justify-between text-amber-600 dark:text-amber-400 font-bold bg-amber-500/5 p-2 rounded-lg border border-amber-500/10">
+                          <span className="flex items-center gap-1.5">
                             <Info className="h-3.5 w-3.5" />
-                            Lost Penalty Charge
+                            Lost Penalty Applied
                           </span>
-                          <span className="font-semibold">₹1000</span>
+                          <span>₹{currentVehicleConfig.lostPenalty}</span>
                         </div>
                       )}
                     </div>
                   </div>
 
+                  {/* Dynamic Stay Timeline */}
+                  {calculated && results && (
+                    <div className="space-y-3 bg-slate-500/5 dark:bg-slate-900/10 p-4 rounded-2xl border border-slate-200/40 dark:border-slate-800/30">
+                      <h4 className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Calculated Step Sequence</h4>
+                      <div className="relative flex flex-col space-y-3.5 pl-4 border-l-2 border-indigo-500/20 dark:border-indigo-500/10">
+                        {/* Step 1: Entry */}
+                        <div className="relative">
+                          <div className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-blue-500 ring-4 ring-blue-500/20" />
+                          <div className="text-xs">
+                            <span className="font-bold text-slate-700 dark:text-slate-300">Check-In: </span>
+                            <span className="text-slate-500 dark:text-slate-400">{isLostTicket ? "Not recorded (Lost)" : `${entryDate} ${entryTime}`}</span>
+                          </div>
+                        </div>
+                        {/* Step 2: Grace Period */}
+                        {!isLostTicket && (
+                          <div className="relative">
+                            <div className={`absolute -left-[21px] top-1.5 h-2 w-2 rounded-full ring-4 ${results.totalMinutes <= 15 ? 'bg-emerald-500 ring-emerald-500/20' : 'bg-slate-450 dark:bg-slate-600 ring-slate-400/20'}`} />
+                            <div className="text-xs">
+                              <span className="font-bold text-slate-700 dark:text-slate-300">Grace Check (15m): </span>
+                              <span className="text-slate-500 dark:text-slate-400">
+                                {results.totalMinutes <= 15 ? "Applied (Free parking)" : "Exceeded (-15 mins applied)"}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                        {/* Step 3: Breakdown details */}
+                        {isLostTicket ? (
+                          <div className="relative">
+                            <div className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-amber-500 ring-4 ring-amber-500/20" />
+                            <div className="text-xs text-amber-600 dark:text-amber-400 font-bold">
+                              Ticket marked as lost. Applying default penalty fee.
+                            </div>
+                          </div>
+                        ) : results.totalMinutes > 15 ? (
+                          <>
+                            {/* Days */}
+                            {Math.floor(results.billableMinutes / 1440) > 0 && (
+                              <div className="relative">
+                                <div className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-indigo-500 ring-4 ring-indigo-500/20" />
+                                <div className="text-xs">
+                                  <span className="font-bold text-slate-700 dark:text-slate-300">Daily Cap Period: </span>
+                                  <span className="text-slate-500 dark:text-slate-400">
+                                    {Math.floor(results.billableMinutes / 1440)} day(s) capped at ₹{results.dailyCap}/day
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                            {/* Remaining Hours */}
+                            <div className="relative">
+                              <div className={`absolute -left-[21px] top-1.5 h-2 w-2 rounded-full ring-4 ${results.remainingCharges === results.dailyCap ? 'bg-indigo-500 ring-indigo-500/20' : 'bg-blue-500 ring-blue-500/20'}`} />
+                              <div className="text-xs">
+                                <span className="font-bold text-slate-700 dark:text-slate-300">Excess Stay Hours: </span>
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  {results.billableHours} hr(s) ➔ {results.remainingCharges === results.dailyCap ? `Capped at ₹${results.dailyCap}` : `₹${results.remainingCharges}`}
+                                </span>
+                              </div>
+                            </div>
+                          </>
+                        ) : null}
+                        {/* Step 4: Checkout */}
+                        <div className="relative">
+                          <div className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-indigo-500 ring-4 ring-indigo-500/20" />
+                          <div className="text-xs">
+                            <span className="font-bold text-slate-700 dark:text-slate-300">Check-Out: </span>
+                            <span className="text-slate-500 dark:text-slate-400">{isLostTicket ? "Now" : `${exitDate} ${exitTime}`}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                 </div>
               </div>
 
-              {/* Total Card */}
-              <div className={`mt-8 bg-slate-50 dark:bg-slate-950 border p-5 rounded-2xl space-y-2 text-center transition-all ${
-                calculated 
-                  ? "border-emerald-500/40 dark:border-emerald-500/20 shadow-md shadow-emerald-500/5 ring-1 ring-emerald-500/20" 
-                  : "border-slate-200/60 dark:border-slate-850"
-              }`}>
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                  Final Parking Fee
-                </span>
-                <div className={`text-3xl sm:text-4xl font-extrabold tracking-tight transition-all duration-300 ${
+              {/* Dotted tearing line */}
+              <div className="my-3 border-t-2 border-dashed border-slate-200 dark:border-slate-800" />
+
+              <div className="space-y-4">
+                {/* Total Display */}
+                <div className={`bg-slate-50 dark:bg-slate-950/60 border p-4.5 rounded-2xl space-y-1.5 text-center transition-all ${
                   calculated 
-                    ? "text-emerald-600 dark:text-emerald-400 scale-105" 
-                    : "text-blue-600 dark:text-blue-400"
+                    ? "border-emerald-500/40 dark:border-emerald-500/20 shadow-md shadow-emerald-500/5 ring-1 ring-emerald-500/10" 
+                    : "border-slate-200/60 dark:border-slate-800/60"
                 }`}>
-                  {calculated && results ? `₹${results.totalFee.toFixed(2)}` : "—"}
+                  <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+                    Final Parking Fee
+                  </span>
+                  <div className={`text-3xl font-black tracking-tight transition-all duration-300 ${
+                    calculated 
+                      ? "text-emerald-600 dark:text-emerald-450 scale-105" 
+                      : "text-indigo-600 dark:text-indigo-400"
+                  }`}>
+                    {calculated && results ? `₹${results.totalFee.toFixed(2)}` : "—"}
+                  </div>
+                  <p className="text-[9px] text-slate-400 dark:text-slate-500 font-bold">
+                    Inclusive of SGST, CGST, and municipal green cess.
+                  </p>
                 </div>
-                <p className="text-[10px] text-slate-400 dark:text-slate-500 font-medium">
-                  Inclusive of SGST, CGST, and municipal green cess.
-                </p>
+
+                {/* Slip Barcode */}
+                <div className="space-y-1.5 pt-1 text-center">
+                  <div className="inline-flex justify-center items-end h-8 space-x-[2px] opacity-65 dark:opacity-30">
+                    {[1, 3, 1, 2, 1, 4, 1, 2, 3, 1, 2, 1, 4, 1, 3, 1, 2, 1, 3, 1, 2].map((width, idx) => (
+                      <div key={idx} className="bg-slate-950 dark:bg-slate-100" style={{ width: `${width}px`, height: "100%" }} />
+                    ))}
+                  </div>
+                  <p className="text-[9px] tracking-[0.22em] font-mono text-slate-400 dark:text-slate-500 uppercase">
+                    {isLostTicket ? `LOST-TKT-${vehicleType.toUpperCase()}` : `PK-TKT-${entryTime.replace(":", "")}-${exitTime.replace(":", "")}`}
+                  </p>
+                </div>
               </div>
 
             </div>
@@ -650,7 +1045,7 @@ function App() {
 
         </section>
 
-        {/* 6. Feature Cards */}
+        {/* Feature Cards Grid */}
         <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           {[
             {
@@ -682,13 +1077,13 @@ function App() {
             return (
               <div
                 key={idx}
-                className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 rounded-2xl p-6 shadow-md shadow-slate-200/10 dark:shadow-none hover:shadow-lg hover:border-slate-300 dark:hover:border-slate-700 transition-all transform hover:-translate-y-1 duration-300"
+                className="bg-white/80 dark:bg-slate-900/40 border border-slate-200/50 dark:border-slate-800/40 rounded-3xl p-6 shadow-md shadow-slate-200/5 hover:shadow-lg hover:border-slate-350 dark:hover:border-slate-700 transition-all transform hover:-translate-y-1 duration-300"
               >
-                <div className={`inline-flex p-3 rounded-xl border ${feat.color} mb-4`}>
+                <div className={`inline-flex p-3 rounded-2xl border ${feat.color} mb-4`}>
                   <Icon className="h-5 w-5" />
                 </div>
-                <h4 className="font-bold text-base text-slate-900 dark:text-white mb-2">{feat.title}</h4>
-                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">{feat.desc}</p>
+                <h4 className="font-extrabold text-base text-slate-900 dark:text-white mb-2">{feat.title}</h4>
+                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed font-semibold">{feat.desc}</p>
               </div>
             );
           })}
@@ -696,19 +1091,19 @@ function App() {
 
       </main>
 
-      {/* 7. Footer */}
-      <footer className="border-t border-slate-200 dark:border-slate-900 bg-white dark:bg-slate-950 py-8 transition-colors">
+      {/* Footer */}
+      <footer className="border-t border-slate-200/80 dark:border-slate-900 bg-white/40 dark:bg-slate-950 py-8 transition-colors">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-2">
-          <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+          <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
             Smart Parking Hourly Billing Engine © 2026
           </p>
-          <p className="text-xs text-slate-400 dark:text-slate-500">
+          <p className="text-xs text-slate-400 dark:text-slate-500 font-semibold">
             Designed for Smart City Mobility | Municipal ICT Integration Platform
           </p>
         </div>
       </footer>
 
-      {/* Toasts Notifications Area */}
+      {/* Toast Alert Popups */}
       <div className="fixed bottom-5 right-5 z-50 space-y-3 pointer-events-none">
         {toasts.map((toast) => (
           <div
