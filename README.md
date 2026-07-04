@@ -2,6 +2,23 @@
 
 A Java console application for managing parking billing using modern Java date/time APIs (`LocalDateTime`, `Duration`, `DateTimeFormatter`) and standard `Scanner` input.
 
+## 🚀 Quick Start: How to Run the Project
+
+### React Frontend Dashboard
+To run the interactive web dashboard:
+```bash
+npm install
+npm run dev
+```
+Then open [http://localhost:5173/](http://localhost:5173/) in your browser.
+
+### Java Console Application
+To run the interactive command-line interface:
+```bash
+javac SmartParkingBillingEngine.java
+java SmartParkingBillingEngine
+```
+
 ## Billing Rules & Constants
 
 The engine defines the following billing parameters as `public static final` constants:
